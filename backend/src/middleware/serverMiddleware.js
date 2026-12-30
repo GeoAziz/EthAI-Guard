@@ -151,8 +151,8 @@ function configureMetricsMiddleware(app, promClient) {
     try {
       res.set('Content-Type', promClient.register.contentType);
       res.end(await promClient.register.metrics());
-    } catch (error) {
-      res.status(500).end(error);
+    } catch {
+      res.status(500).end('Failed to collect metrics');
     }
   });
 
