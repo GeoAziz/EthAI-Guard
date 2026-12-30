@@ -52,6 +52,7 @@ evaluate_data_quality = None
 FAIRNESS_THRESHOLDS = {
     "demographic_parity_difference": 0.10,
     "equal_opportunity_difference": 0.10,
+    "predictive_parity_difference": 0.10,
     "equalized_odds_difference": 0.10,
     "average_absolute_odds_difference": 0.10,
 }
