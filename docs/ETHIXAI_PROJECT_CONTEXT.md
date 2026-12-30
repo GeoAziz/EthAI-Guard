@@ -755,9 +755,6 @@ useEffect(() => {
 
 | Route File | Endpoints | Notes |
 |---|---|---|
-| `routes/drift.js` | `/v1/drift/*` | Drift snapshots, alerts, status, retrain trigger |
-| `routes/auditLogs.js` | `/api/audit/logs` | Admin-only audit log queries |
-| `routes/modelCards.js` | `/api/model-cards` | Model card listing + compliance stats |
 
 ---
 
@@ -1127,13 +1124,12 @@ const res = await api.get('/v1/reports');
 | 2 | `ignoreDuringBuilds: true` for ESLint | Lint issues not caught in CI builds | `frontend/next.config.ts` |
 | 3 | Unused Redux dependencies | ~150KB+ unnecessary bundle size | `frontend/package.json` (`@reduxjs/toolkit`, `react-redux`) |
 | 4 | Verbose debug logging in production code | Console noise, potential info leaks | `AuthContext.tsx`, `api.ts`, `rbac.ts` |
-| 5 | Backend `server.js` is monolithic (~1831 lines) | Hard to maintain; routes, middleware, and config mixed | `backend/src/server.js` |
-| 6 | Several route files defined but not mounted | Dead code (`drift.js`, `auditLogs.js`, `modelCards.js`) | `backend/src/routes/` |
-| 7 | `(public)/layout.tsx` renders `<html>`/`<body>` | Conflicts with root layout | `frontend/src/app/(public)/layout.tsx` |
-| 8 | OpenAPI spec minimal | Only covers `/ai_core/analyze`; most endpoints undocumented | `docs/api-spec.yaml` |
-| 9 | Firebase error codes hardcoded in login page | Should use centralized `getFirebaseErrorMessage()` from `toast-messages.ts` | `frontend/src/app/login/page.tsx` |
-| 10 | No `prefers-reduced-motion` support | Animations run regardless of user preference | `globals.css` |
-| 11 | `genkit` and `@genkit-ai/google-genai` typed as `any` | No type safety for these dependencies | `frontend/src/types/externals.d.ts` |
+| 5 | Backend `server.js` still contains inline core API handlers | Auth, datasets, and analysis handlers remain coupled to the entrypoint | `backend/src/server.js` |
+| 6 | `(public)/layout.tsx` renders `<html>`/`<body>` | Conflicts with root layout | `frontend/src/app/(public)/layout.tsx` |
+| 7 | OpenAPI spec minimal | Only covers `/ai_core/analyze`; most endpoints undocumented | `docs/api-spec.yaml` |
+| 8 | Firebase error codes hardcoded in login page | Should use centralized `getFirebaseErrorMessage()` from `toast-messages.ts` | `frontend/src/app/login/page.tsx` |
+| 9 | No `prefers-reduced-motion` support | Animations run regardless of user preference | `globals.css` |
+| 10 | `genkit` and `@genkit-ai/google-genai` typed as `any` | No type safety for these dependencies | `frontend/src/types/externals.d.ts` |
 
 ---
 

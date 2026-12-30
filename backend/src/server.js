@@ -1,21 +1,5 @@
 const express = require('express');
 const app = express();
-// Optional security middleware (allow running without install in constrained environments)
-function optRequire(mod) {
-  try {
-    return require(mod);
-  } catch (e) {
-    try {
-      logger.warn({ module: mod }, 'optional_dependency_missing');
-    } catch (_) {} return null;
-  }
-}
-const helmet = optRequire('helmet');
-const cors = optRequire('cors');
-const mongoSanitize = optRequire('express-mongo-sanitize');
-const hpp = optRequire('hpp');
-const compression = optRequire('compression');
-const xss = optRequire('xss');
 const mongoose = require('mongoose');
 const escape = require('escape-html');
 const jwt = require('jsonwebtoken');
@@ -24,8 +8,6 @@ const argon2 = require('argon2');
 const rateLimit = require('express-rate-limit');
 const { body, validationResult } = require('express-validator');
 const logger = require('./logger');
-const { withRequest } = require('./logger');
-const promClient = require('prom-client');
 const { v4: uuidv4 } = require('uuid');
 const axios = require('axios');
 const { firebaseAuth } = require('./middleware/firebaseAuth');
@@ -33,6 +15,9 @@ const firebaseAdmin = require('./services/firebaseAdmin');
 const auditS3Service = require('./services/auditS3Service');
 const NotificationsService = require('./services/notificationsService');
 const { validateSecrets, getSecret } = require('./config/secrets');
+const { getServerConfig } = require('./config/server');
+const { configureServerMiddleware } = require('./middleware/serverMiddleware');
+const registerRoutes = require('./routes');
 // Centralized auth guard (delegates to Firebase when configured, otherwise JWT)
 const { authGuard, requireRole } = require('./middleware/authGuard');
 // Backwards-compatible alias used elsewhere in this file
@@ -46,7 +31,7 @@ const aiCoreBreaker = new CircuitBreaker({
   halfOpenSuccessThreshold: 2,
 });
 // Distributed tracing
-const { traceMiddleware, traceAxiosInterceptor, setCurrentTrace, initTracing: initTracing_tracing } = require('./utils/tracing');
+const { traceAxiosInterceptor, setCurrentTrace, initTracing: initTracing_tracing } = require('./utils/tracing');
 // Lightweight in-process cache (simple LRU by insertion order) to avoid external deps
 class SimpleCache {
   constructor(options = {}) {
@@ -95,185 +80,15 @@ class SimpleCache {
 const crypto = require('crypto');
 let User, Dataset, Report, RefreshToken;
 
-// Security middleware: disable x-powered-by, set trust proxy if behind proxy
-app.disable('x-powered-by');
-if (process.env.TRUST_PROXY === '1') {
-  app.set('trust proxy', 1);
-}
-
-// Helmet with a conservative CSP for APIs (tune ALLOWED_ORIGINS if needed)
-if (helmet) {
-  app.use(
-    helmet({
-      contentSecurityPolicy: process.env.DISABLE_CSP === '1' ? false : {
-        useDefaults: true,
-        directives: {
-          defaultSrc: ["'none'"],
-          baseUri: ["'none'"],
-          formAction: ["'none'"],
-          frameAncestors: ["'none'"],
-          connectSrc: ["'self'"],
-          imgSrc: ["'self'", 'data:'],
-          scriptSrc: ["'self'"],
-          styleSrc: ["'self'", "'unsafe-inline'"],
-        },
-      },
-      crossOriginEmbedderPolicy: false,
-      crossOriginResourcePolicy: { policy: 'same-site' },
-    }),
-  );
-}
-
-// CORS: allow only explicit origins if provided
-const allowedOrigins = (process.env.ALLOWED_ORIGINS || '')
-  .split(',')
-  .map(s => s.trim())
-  .filter(Boolean);
-if (cors) {
-  app.use(
-    cors({
-      origin: (origin, callback) => {
-        if (!origin) {
-          return callback(null, true);
-        } // allow non-browser tools
-        if (allowedOrigins.length > 0 && allowedOrigins.includes(origin)) {
-          return callback(null, true);
-        }
-        // In production, reject unknown origins; in development, allow all
-        if (process.env.NODE_ENV === 'production') {
-          logger.warn({ origin }, 'CORS_blocked_origin');
-          return callback(new Error('Not allowed by CORS'));
-        }
-        return callback(null, true);
-      },
-      credentials: true,
-      methods: ['GET', 'HEAD', 'PUT', 'PATCH', 'POST', 'DELETE'],
-      allowedHeaders: ['Content-Type', 'Authorization', 'X-Request-Id'],
-    }),
-  );
-}
-
-// Body parsing and protections
-app.use(express.json({ limit: process.env.JSON_LIMIT || '1mb' }));
-app.use(express.urlencoded({ extended: true, limit: process.env.JSON_LIMIT || '1mb' }));
-if (hpp) {
-  app.use(hpp());
-}
-if (mongoSanitize) {
-  app.use(mongoSanitize());
-}
-if (xss) {
-  app.use((req, res, next) => {
-    if (req.body && typeof req.body === 'object') {
-      sanitizeObject(req.body);
-    }
-    if (req.query && typeof req.query === 'object') {
-      sanitizeObject(req.query);
-    }
-    if (req.params && typeof req.params === 'object') {
-      sanitizeObject(req.params);
-    }
-    next();
-  });
-}
-
-function sanitizeObject(obj) {
-  for (const key of Object.keys(obj)) {
-    if (typeof obj[key] === 'string') {
-      obj[key] = xss(obj[key]);
-    } else if (typeof obj[key] === 'object' && obj[key] !== null) {
-      sanitizeObject(obj[key]);
-    }
-  }
-}
-if (compression) {
-  app.use(compression());
-}
-
-// Global rate limiter recommended for demo/prod: 60 requests per minute per IP by default
-app.use(
-  rateLimit({
-    windowMs: Number(process.env.RATE_WINDOW_MS || 60_000),
-    max: Number(process.env.RATE_MAX || 60),
-    standardHeaders: true,
-    legacyHeaders: false,
-    message: { error: 'Too many requests, slow down' },
-    skip: (req, _res) => (process.env.NODE_ENV === 'test' && process.env.DISABLE_RATE_LIMIT === '1'),
-  }),
-);
-
-// Request id middleware
-app.use((req, res, next) => {
-  const rid = req.headers['x-request-id'] || uuidv4();
-  req.headers['x-request-id'] = rid;
-  res.setHeader('X-Request-Id', rid);
-  req.request_id = rid;
-  next();
-});
-
-// Distributed tracing middleware
-app.use(traceMiddleware);
-
-// Prometheus metrics
-const collectDefault = promClient.collectDefaultMetrics;
-collectDefault({ timeout: 5000 });
-const httpRequestDuration = new promClient.Histogram({
-  name: 'http_request_duration_seconds',
-  help: 'HTTP request duration in seconds',
-  labelNames: ['method', 'route', 'status'],
-});
-const httpRequestCounter = new promClient.Counter({
-  name: 'http_requests_total',
-  help: 'Total HTTP requests',
-  labelNames: ['method', 'route', 'status'],
-});
-const aiCoreDuration = new promClient.Histogram({
-  name: 'ai_core_analysis_seconds',
-  help: 'Time spent in ai_core analyze',
-  labelNames: ['route'],
-});
+const config = getServerConfig();
+const aiCoreDuration = configureServerMiddleware(app, express, config);
 
 // Simple in-memory caches
-const analyzeCache = new SimpleCache({ max: 500, ttl: Number(process.env.ANALYZE_CACHE_TTL_MS || 5 * 60 * 1000) });
-const modelOutputCache = new SimpleCache({ max: 200, ttl: Number(process.env.MODEL_OUTPUT_CACHE_TTL_MS || 15 * 60 * 1000) });
+const analyzeCache = new SimpleCache({ max: 500, ttl: config.analyzeCacheTtlMs });
+const modelOutputCache = new SimpleCache({ max: 200, ttl: config.modelOutputCacheTtlMs });
 
-// Metrics endpoint
-app.get('/metrics', async (req, res) => {
-  try {
-    res.set('Content-Type', promClient.register.contentType);
-    res.end(await promClient.register.metrics());
-  } catch (ex) {
-    res.status(500).end(ex);
-  }
-});
-
-// instrumentation middleware (must be after request id middleware)
-app.use(async (req, res, next) => {
-  const end = httpRequestDuration.startTimer();
-  const route = req.path || 'unknown';
-  const start = Date.now();
-  res.on('finish', () => {
-    const status = String(res.statusCode || 200);
-    end({ method: req.method, route, status });
-    httpRequestCounter.inc({ method: req.method, route, status });
-    const dur = (Date.now() - start) / 1000;
-    const log = withRequest(req);
-    const levelMeta = { route, status, duration: dur };
-    if (dur > (Number(process.env.SLOW_THRESHOLD_MS || 1000) / 1000)) {
-      log.warn({ ...levelMeta, status: 'SLOW' }, 'request_finished_slow');
-    } else {
-      log.info(levelMeta, 'request_finished');
-    }
-  });
-  next();
-});
-
-// Response standardization middleware (must be before routes)
-const responseWrapper = require('./middleware/responseWrapper');
-app.use(responseWrapper);
-
-const MONGO_URL = process.env.MONGO_URL || 'mongodb://mongo:27017/ethixai';
-const USE_IN_MEMORY = process.env.NODE_ENV === 'test' || process.env.USE_IN_MEMORY_DB === '1';
+const MONGO_URL = config.mongoUrl;
+const USE_IN_MEMORY = config.useInMemory;
 // Track startup lifecycle for /health/startup endpoint
 let STARTUP_COMPLETE = false;
 const STARTUP_AT = Date.now();
@@ -441,105 +256,7 @@ app.get('/health/startup', (req, res) => {
   return res.status(202).json({ status: 'starting', ms_since_start: since });
 });
 
-// Day 21: Register models/retrain routes
-try {
-  app.use(require('./routes/models'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_models_register_failed');
-}
-
-try {
-  app.use(require('./routes/evidence'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_evidence_register_failed');
-}
-
-try {
-  app.use('/v1/drift', require('./routes/drift'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_drift_register_failed');
-}
-
-// Access request & admin user management routes
-try {
-  app.use(require('./routes/accessRequests'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_access_requests_register_failed');
-}
-
-// Careers and newsletter routes
-try {
-  app.use('/api/careers', require('./routes/careers'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_careers_register_failed');
-}
-
-try {
-  app.use('/api/newsletter', require('./routes/newsletter'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_newsletter_register_failed');
-}
-
-// Multi-tenancy: tenant management and per-tenant billing routes
-try {
-  app.use(require('./routes/tenants'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_tenants_register_failed');
-}
-
-try {
-  app.use(require('./routes/billing'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_billing_register_failed');
-}
-
-try {
-  app.use(require('./routes/stripe-webhooks'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_stripe_webhooks_register_failed');
-}
-
-try {
-  app.use(require('./routes/notifications'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_notifications_register_failed');
-}
-
-try {
-  app.use('/auth/sso', require('./routes/enterpriseSSO'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_enterprise_sso_register_failed');
-}
-
-try {
-  app.use('/api', require('./routes/modelRetraining'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_model_retraining_register_failed');
-}
-
-try {
-  app.use('/api/federated', require('./routes/federated'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_federated_register_failed');
-}
-
-try {
-  app.use('/api/governance', require('./routes/governance'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_governance_register_failed');
-}
-
-try {
-  app.use(require('./routes/policies'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_policies_register_failed');
-}
-
-try {
-  app.use(require('./routes/modelComparison'));
-} catch (e) {
-  logger.error({ err: e }, 'routes_model_comparison_register_failed');
-}
+registerRoutes(app);
 
 // Helper functions (abstract persistence)
 async function findUserByEmail(email) {
