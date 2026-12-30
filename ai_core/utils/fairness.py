@@ -22,6 +22,14 @@ def _fpr(y: np.ndarray, yhat: np.ndarray, mask: np.ndarray) -> float:
     return float(fp) / float(neg_mask.sum())
 
 
+def _ppv(y: np.ndarray, yhat: np.ndarray, mask: np.ndarray) -> float:
+    predicted_positive_mask = (yhat == 1) & mask
+    if predicted_positive_mask.sum() == 0:
+        return 0.0
+    tp = int(((y == 1) & predicted_positive_mask).sum())
+    return float(tp) / float(predicted_positive_mask.sum())
+
+
 def demographic_parity_difference(y_pred: Union[Sequence, np.ndarray], sensitive: Union[Sequence, np.ndarray]) -> float:
     """Compute demographic parity difference: P(y_pred=1 | S=1) - P(y_pred=1 | S=0).
 
@@ -49,6 +57,18 @@ def equal_opportunity_difference(y_true: Union[Sequence, np.ndarray], y_pred: Un
     tpr1 = _tpr(y, yhat, mask1)
     tpr0 = _tpr(y, yhat, ~mask1)
     return tpr1 - tpr0
+
+
+def predictive_parity_difference(y_true: Union[Sequence, np.ndarray], y_pred: Union[Sequence, np.ndarray], sensitive: Union[Sequence, np.ndarray]) -> float:
+    """Compute predictive parity difference: PPV(S=1) - PPV(S=0).
+
+    PPV = TP / (TP + FP); groups with no positive predictions have PPV 0.0.
+    """
+    y = _as_array(y_true)
+    yhat = _as_array(y_pred)
+    s = _as_array(sensitive)
+    mask1 = s.astype(bool)
+    return _ppv(y, yhat, mask1) - _ppv(y, yhat, ~mask1)
 
 
 def equalized_odds_difference(y_true: Union[Sequence, np.ndarray], y_pred: Union[Sequence, np.ndarray], sensitive: Union[Sequence, np.ndarray]) -> float:
@@ -332,6 +352,14 @@ registry.register(
     kind="difference",
 )
 registry.register(
+    "predictive_parity_difference",
+    predictive_parity_difference,
+    required_args=["y_true", "y_pred", "sensitive"],
+    description="PPV(S=1) - PPV(S=0)",
+    default_threshold=0.10,
+    kind="difference",
+)
+registry.register(
     "equalized_odds_difference",
     equalized_odds_difference,
     required_args=["y_true", "y_pred", "sensitive"],
@@ -398,6 +426,7 @@ def compute_metrics(y_true: Union[Sequence, np.ndarray], y_pred: Union[Sequence,
     return {
         "demographic_parity_difference": float(demographic_parity_difference(y_pred, sensitive)),
         "equal_opportunity_difference": float(equal_opportunity_difference(y_true, y_pred, sensitive)),
+        "predictive_parity_difference": float(predictive_parity_difference(y_true, y_pred, sensitive)),
         "equalized_odds_difference": float(equalized_odds_difference(y_true, y_pred, sensitive)),
         "average_absolute_odds_difference": float(average_absolute_odds_difference(y_true, y_pred, sensitive)),
     }

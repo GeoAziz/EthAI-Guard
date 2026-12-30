@@ -6,6 +6,7 @@ from ai_core.utils.fairness import (
     compute_all_metrics,
     demographic_parity_difference,
     equal_opportunity_difference,
+    predictive_parity_difference,
     equalized_odds_difference,
     average_absolute_odds_difference,
     disparate_impact_ratio,
@@ -58,6 +59,20 @@ def test_equal_opportunity_no_positives_in_group_returns_zero():
     # group 0 has no actual positives -> tpr defined as 0.0, no crash
     eod = equal_opportunity_difference(y, yhat, s)
     assert isinstance(eod, float)
+
+
+def test_predictive_parity_difference():
+    y = np.array([1, 0, 1, 1])
+    yhat = np.array([1, 1, 1, 1])
+    s = np.array([0, 0, 1, 1])
+    assert predictive_parity_difference(y, yhat, s) == pytest.approx(0.5)
+
+
+def test_predictive_parity_no_positive_predictions_returns_zero_for_group():
+    y = np.array([0, 0, 1, 1])
+    yhat = np.array([0, 0, 1, 1])
+    s = np.array([0, 0, 1, 1])
+    assert predictive_parity_difference(y, yhat, s) == pytest.approx(1.0)
 
 
 def test_validate_against_thresholds():
@@ -288,6 +303,7 @@ def test_compute_metrics_backward_compatible_keys_present():
     metrics = compute_metrics(y, yhat, s)
     assert "demographic_parity_difference" in metrics
     assert "equal_opportunity_difference" in metrics
+    assert "predictive_parity_difference" in metrics
     assert "equalized_odds_difference" in metrics
     assert "average_absolute_odds_difference" in metrics
 
@@ -297,6 +313,7 @@ def test_registry_lists_all_metrics():
     for expected in [
         "demographic_parity_difference",
         "equal_opportunity_difference",
+        "predictive_parity_difference",
         "equalized_odds_difference",
         "average_absolute_odds_difference",
         "disparate_impact_ratio",

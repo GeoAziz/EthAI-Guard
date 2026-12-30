@@ -115,6 +115,8 @@ def test_analyze_accepts_balanced_data():
     assert r.status_code == 200
     body = r.json()
     assert body["analysis_id"] == "analysis_ok"
+    assert "predictive_parity_difference" in body["summary"]["fairness_metrics"]
+    assert "disparate_impact_ratio" in body["summary"]["fairness_metrics"]
 
 
 # Cleanup: remove injected modules from sys.modules after tests complete
