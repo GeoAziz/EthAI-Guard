@@ -1,11 +1,11 @@
 const request = require('supertest');
 const app = require('../src/server');
 
-describe('Model Cards Endpoints', () => {
+describe('Retired model card endpoints', () => {
   describe('GET /v1/model-cards', () => {
     it('retrieves model cards', async () => {
       const res = await request(app).get('/v1/model-cards');
-      expect([200, 401]).toContain(res.status);
+      expect(res.status).toBe(404);
     });
   });
 
@@ -19,14 +19,14 @@ describe('Model Cards Endpoints', () => {
         performance_metrics: { accuracy: 0.94, f1: 0.91 },
       });
 
-      expect([200, 201, 400, 403]).toContain(res.status);
+      expect(res.status).toBe(404);
     });
   });
 
   describe('GET /v1/model-cards/:id', () => {
     it('retrieves specific model card', async () => {
       const res = await request(app).get('/v1/model-cards/model_123');
-      expect([200, 401, 404]).toContain(res.status);
+      expect(res.status).toBe(404);
     });
   });
 
@@ -36,7 +36,7 @@ describe('Model Cards Endpoints', () => {
         description: 'Updated description',
       });
 
-      expect([200, 400, 403, 404]).toContain(res.status);
+      expect(res.status).toBe(404);
     });
   });
 });

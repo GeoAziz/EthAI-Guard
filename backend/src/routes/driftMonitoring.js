@@ -2,7 +2,6 @@
  * Drift Detection API Routes
  *
  * Provides REST endpoints for drift monitoring and alerting.
- * Mounted at /v1/drift in server.js.
  *
  * Retraining trigger/history/performance endpoints live in routes/models.js
  * (they share the RetrainRequest storage abstraction and admin auth guard);
@@ -17,7 +16,6 @@ const { authGuard, requireRole } = require('../middleware/authGuard');
 
 const USE_IN_MEMORY = process.env.NODE_ENV === 'test' || process.env.USE_IN_MEMORY_DB === '1';
 
-// In-memory fallback stores so this router is testable without a live Mongo instance.
 const _snapshots = [];
 const _alerts = [];
 const _baselines = [];
@@ -38,7 +36,7 @@ router.get('/snapshots/:model_id', authGuard, async (req, res) => {
     let snapshots;
     if (USE_IN_MEMORY) {
       snapshots = _snapshots
-        .filter(s => s.model_id === model_id && s.window_end >= since)
+        .filter(snapshot => snapshot.model_id === model_id && snapshot.window_end >= since)
         .sort((a, b) => (a.window_end < b.window_end ? 1 : -1))
         .slice(0, parseInt(limit, 10));
     } else {
@@ -65,7 +63,7 @@ router.get('/alerts/:model_id', authGuard, async (req, res) => {
     let alerts;
     if (USE_IN_MEMORY) {
       alerts = _alerts
-        .filter(a => a.model_id === model_id && a.resolved === resolvedBool && (!severity || a.severity === severity))
+        .filter(alert => alert.model_id === model_id && alert.resolved === resolvedBool && (!severity || alert.severity === severity))
         .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
         .slice(0, parseInt(limit, 10));
     } else {
@@ -99,7 +97,7 @@ router.post('/alerts/:alert_id/resolve', authGuard, requireRole('admin'), async 
     };
 
     if (USE_IN_MEMORY) {
-      const alert = _alerts.find(a => String(a._id) === String(alert_id));
+      const alert = _alerts.find(item => String(item._id) === String(alert_id));
       if (!alert) {
         return res.status(404).json({ error: 'Alert not found' });
       }
@@ -114,10 +112,10 @@ router.post('/alerts/:alert_id/resolve', authGuard, requireRole('admin'), async 
       }
     }
 
-    res.json({ success: true, message: 'Alert resolved' });
+    return res.json({ success: true, message: 'Alert resolved' });
   } catch (error) {
     logger.error({ err: error }, 'drift_alert_resolve_failed');
-    res.status(500).json({ error: 'Failed to resolve alert' });
+    return res.status(500).json({ error: 'Failed to resolve alert' });
   }
 });
 
@@ -128,13 +126,13 @@ router.get('/status/:model_id', authGuard, async (req, res) => {
     let latestSnapshot, activeAlerts, baseline;
     if (USE_IN_MEMORY) {
       latestSnapshot = _snapshots
-        .filter(s => s.model_id === model_id)
+        .filter(snapshot => snapshot.model_id === model_id)
         .sort((a, b) => (a.window_end < b.window_end ? 1 : -1))[0] || null;
       activeAlerts = _alerts
-        .filter(a => a.model_id === model_id && !a.resolved)
+        .filter(alert => alert.model_id === model_id && !alert.resolved)
         .sort((a, b) => (a.created_at < b.created_at ? 1 : -1))
         .slice(0, 10);
-      baseline = _baselines.find(b => b.model_id === model_id) || null;
+      baseline = _baselines.find(item => item.model_id === model_id) || null;
     } else {
       const db = getDb();
       latestSnapshot = await db.collection('drift_snapshots')
@@ -150,8 +148,8 @@ router.get('/status/:model_id', authGuard, async (req, res) => {
     res.json({
       model_id,
       current_status: latestSnapshot?.overall_status || 'unknown',
-      critical_alerts: activeAlerts.filter(a => a.severity === 'critical').length,
-      warning_alerts: activeAlerts.filter(a => a.severity === 'warning').length,
+      critical_alerts: activeAlerts.filter(alert => alert.severity === 'critical').length,
+      warning_alerts: activeAlerts.filter(alert => alert.severity === 'warning').length,
       needs_retraining: latestSnapshot?.needs_retraining || false,
       latest_snapshot: latestSnapshot,
       active_alerts: activeAlerts,

@@ -23,7 +23,7 @@ Implemented a complete drift detection and automated retraining pipeline with:
 
 ### 1. GitHub Actions Workflow Dispatch ✅
 
-**Previous State:** TODO at `backend/src/routes/drift.js:173`  
+**Previous State:** TODO at `backend/src/routes/driftMonitoring.js:173`
 **Issue:** No integration to trigger GitHub Actions workflows
 
 **Implementation:**
@@ -38,7 +38,7 @@ Implemented a complete drift detection and automated retraining pipeline with:
 
 **API Integration:**
 ```javascript
-// Updated: backend/src/routes/drift.js
+// Updated: backend/src/routes/driftMonitoring.js
 POST /v1/models/:model_id/trigger-retrain
 - Calls GitHub API to dispatch workflow
 - Captures workflow run ID
@@ -473,7 +473,7 @@ db.baseline_updates.createIndex({ model_id: 1, updated_at: -1 })
 
 1. **Phase 1: Deploy Workflow**
    - Add `.github/workflows/model-retrain.yml`
-   - Deploy updated `drift.js` with GitHub dispatch
+   - Deploy updated `driftMonitoring.js` with GitHub dispatch
 
 2. **Phase 2: Deploy Scripts**
    - Deploy training scripts to AI Core
@@ -532,7 +532,7 @@ logger.warn({
 7. `ai_core/scripts/__init__.py` - Package marker
 
 ### Modified Files (2)
-1. `backend/src/routes/drift.js` - Workflow dispatch + endpoints
+1. `backend/src/routes/driftMonitoring.js` - Drift monitoring endpoints
 2. `ai_core/drift/baseline.py` - Incremental update implementation
 
 ### Test Files (1)
